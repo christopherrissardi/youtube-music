@@ -1,0 +1,25 @@
+/* Universal Ad & Promo Blocker for YouTube Music */
+ytmusic-mealbar-promo-renderer,
+.ytmusic-mealbar-promo-renderer,
+ytmusic-banner-promo-renderer,
+.ytmusic-banner-promo-renderer,
+ytmusic-ad-slot-renderer,
+ytmusic-ad-renderer,
+.ytp-ad-overlay-container,
+.ytp-ad-message-container,
+.ytp-ad-action-interstitial,
+.ytp-ad-action-interstitial-background,
+.video-ads,
+.ytp-ad-module,
+#player-ads,
+ytd-statement-banner-renderer,
+ytmusic-statement-banner-renderer,
+tp-yt-paper-dialog:has(ytmusic-mealbar-promo-renderer),
+tp-yt-paper-dialog:has(.ytmusic-mealbar-promo-renderer) {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  height: 0 !important;
+  width: 0 !important;
+}

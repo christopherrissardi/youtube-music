@@ -1,5 +1,5 @@
 import Color, { type ColorInstance } from 'color';
-import { FastAverageColor } from 'fast-average-color';
+import { FastAverageColor, type FastAverageColorResult } from 'fast-average-color';
 
 import { t } from '@/i18n';
 import { createPlugin } from '@/utils';
@@ -27,12 +27,15 @@ type Renderer = {
   onConfigChange(newConfig: Config): void;
 };
 
+// Memory cache for instantaneous transitions (0ms latency on repeated songs)
+const colorCache = new Map<string, { colorStr: string; darkColorStr: string }>();
+
 export default createPlugin({
   name: () => t('plugins.album-color-theme.name'),
   description: () => t('plugins.album-color-theme.description'),
   restartNeeded: false,
   config: {
-    enabled: false,
+    enabled: true,
     ratio: 0.5,
     enableSeekbar: true,
   } satisfies Config as Config,
@@ -79,6 +82,8 @@ export default createPlugin({
     ytmusicAppLayout: null as HTMLElement | null,
     color: null as ColorInstance | null,
     darkColor: null as ColorInstance | null,
+    hasInitializedVariables: false,
+    lastAlpha: 1,
 
     start() {
       this.playerPage = document.querySelector<HTMLElement>('#player-page');
@@ -96,11 +101,15 @@ export default createPlugin({
       );
       this.ytmusicAppLayout = document.querySelector<HTMLElement>('#layout');
     },
+
     async onPlayerApiReady(playerApi, { getConfig }) {
       const config = await getConfig();
       (this as Renderer).onConfigChange(config);
 
       const fastAverageColor = new FastAverageColor();
+
+      // Initial color setup
+      (this as Renderer).updateColor(1);
 
       document.addEventListener('videodatachange', async (event) => {
         if (event.detail.name !== 'dataloaded') return;
@@ -110,49 +119,98 @@ export default createPlugin({
           playerResponse?.videoDetails?.thumbnail?.thumbnails?.at(0);
         if (!thumbnail) return;
 
-        const albumColor = await fastAverageColor
-          .getColorAsync(thumbnail.url)
-          .catch((err) => {
-            console.error(err);
-            return null;
-          });
+        let colorStr = '0, 0, 0';
+        let darkColorStr = '0, 0, 0';
 
-        if (albumColor) {
-          const target = Color(albumColor.hex);
-
-          this.darkColor = target.darken(0.3).rgb();
-          this.color = target.darken(0.15).rgb();
-
-          while (this.color.luminosity() > 0.5) {
-            this.color = this.color?.darken(0.05);
-            this.darkColor = this.darkColor?.darken(0.05);
-          }
-
-          document.documentElement.style.setProperty(
-            COLOR_KEY,
-            `${~~this.color.red()}, ${~~this.color.green()}, ${~~this.color.blue()}`,
-          );
-          document.documentElement.style.setProperty(
-            DARK_COLOR_KEY,
-            `${~~this.darkColor.red()}, ${~~this.darkColor.green()}, ${~~this.darkColor.blue()}`,
-          );
+        if (colorCache.has(thumbnail.url)) {
+          const cached = colorCache.get(thumbnail.url)!;
+          colorStr = cached.colorStr;
+          darkColorStr = cached.darkColorStr;
         } else {
-          document.documentElement.style.setProperty(COLOR_KEY, '0, 0, 0');
-          document.documentElement.style.setProperty(DARK_COLOR_KEY, '0, 0, 0');
+          let albumColor: FastAverageColorResult | null = null;
+
+          // Try to extract from active DOM image if already cached/rendered by the browser
+          const domImg = document.querySelector<HTMLImageElement>(
+            '#song-image img, ytmusic-player-bar .image img',
+          );
+          if (
+            domImg &&
+            domImg.complete &&
+            domImg.naturalWidth > 0 &&
+            (domImg.currentSrc === thumbnail.url || domImg.src === thumbnail.url)
+          ) {
+            try {
+              albumColor = fastAverageColor.getColor(domImg, {
+                algorithm: 'dominant',
+                mode: 'speed',
+                step: 4,
+              });
+            } catch {
+              // DOM canvas might be cross-origin protected, fallback to async URL
+            }
+          }
+
+          if (!albumColor) {
+            albumColor = await fastAverageColor
+              .getColorAsync(thumbnail.url, {
+                algorithm: 'dominant',
+                mode: 'speed',
+                step: 4,
+              })
+              .catch((err) => {
+                console.error('[album-color-theme] Error extracting color:', err);
+                return null;
+              });
+          }
+
+          if (albumColor) {
+            const target = Color(albumColor.hex);
+
+            this.darkColor = target.darken(0.3).rgb();
+            this.color = target.darken(0.15).rgb();
+
+            while (this.color.luminosity() > 0.5) {
+              this.color = this.color.darken(0.05);
+              this.darkColor = this.darkColor.darken(0.05);
+            }
+
+            colorStr = `${~~this.color.red()}, ${~~this.color.green()}, ${~~this.color.blue()}`;
+            darkColorStr = `${~~this.darkColor.red()}, ${~~this.darkColor.green()}, ${~~this.darkColor.blue()}`;
+          }
+
+          if (colorCache.size > 150) {
+            const firstKey = colorCache.keys().next().value;
+            if (firstKey) colorCache.delete(firstKey);
+          }
+          colorCache.set(thumbnail.url, { colorStr, darkColorStr });
         }
 
-        let alpha: number | null = null;
-        if (await window.mainConfig.plugins.isEnabled('transparent-player')) {
-          const value: unknown = window.mainConfig.get(
-            'plugins.transparent-player.opacity',
-          );
-          if (typeof value === 'number' && value >= 0 && value <= 1) {
-            alpha = value;
+        document.documentElement.style.setProperty(COLOR_KEY, colorStr);
+        document.documentElement.style.setProperty(DARK_COLOR_KEY, darkColorStr);
+
+        let alpha = 1;
+        try {
+          if (await (window.mainConfig as any)?.plugins?.isEnabled('transparent-player')) {
+            const value: unknown = (window.mainConfig as any)?.get(
+              'plugins.transparent-player.opacity',
+            );
+            if (typeof value === 'number' && value >= 0 && value <= 1) {
+              alpha = value;
+            }
           }
+        } catch {
+          alpha = 1;
         }
-        (this as Renderer).updateColor(alpha ?? 1);
+
+        // Only re-apply variables map if alpha changed or if not yet initialized
+        if (!this.hasInitializedVariables || this.lastAlpha !== alpha) {
+          (this as Renderer).updateColor(alpha);
+          this.hasInitializedVariables = true;
+          this.lastAlpha = alpha;
+        }
       });
     },
+
     onConfigChange(config) {
       document.documentElement.style.setProperty(
         RATIO_KEY,
@@ -161,6 +219,7 @@ export default createPlugin({
       if (config.enableSeekbar) document.body.classList.add('seekbar-theme');
       else document.body.classList.remove('seekbar-theme');
     },
+
     getMixedColor(
       color: string,
       key: string,
@@ -177,6 +236,7 @@ export default createPlugin({
       }
       return `color-mix(in srgb, ${color} ${originalRatio}, ${keyColor} ${colorRatio})`;
     },
+
     updateColor(alpha: number) {
       const variableMap = {
         '--ytmusic-color-black1': '#212121',
@@ -248,7 +308,7 @@ export default createPlugin({
       };
 
       const getMixedColor = (this as Renderer).getMixedColor.bind(this);
-      Object.entries(variableMap).map(([variable, color]) => {
+      for (const [variable, color] of Object.entries(variableMap)) {
         const key = colorKeyMap[variable] ?? COLOR_KEY;
         const ratio = ratioMap[variable] ?? undefined;
 
@@ -257,7 +317,7 @@ export default createPlugin({
           getMixedColor(color, key, alpha, ratio),
           'important',
         );
-      });
+      }
     },
   },
 });

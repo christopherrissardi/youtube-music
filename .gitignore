@@ -14,4 +14,8 @@ node_modules
 !.yarn/versions
 .vite-inspect
 
+# Local utilities and modules
+uBlock/
+960px-Youtube_Music_icon.svg.png
+
 .DS_Store

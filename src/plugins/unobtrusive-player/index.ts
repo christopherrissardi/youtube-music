@@ -68,7 +68,7 @@ export default createPlugin({
   addedVersion: '3.8.x',
   restartNeeded: false,
   config: {
-    enabled: false,
+    enabled: true,
   },
   stylesheets: [style],
   renderer: {

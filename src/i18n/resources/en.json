@@ -144,7 +144,8 @@
               "disabled": "Disabled",
               "enabled-and-hide-app": "Enabled and hide app",
               "enabled-and-show-app": "Enabled and show app",
-              "play-pause-on-click": "Play/Pause on click"
+              "play-pause-on-click": "Play/Pause on click",
+              "close-to-tray": "Minimize to tray on close (X)"
             }
           },
           "visual-tweaks": {
@@ -822,6 +823,10 @@
           "title": "Global Keybinds"
         }
       }
+    },
+    "sleep-timer": {
+      "description": "Automatically pauses music with gradual volume fade-out after a set time",
+      "name": "Sleep Timer"
     },
     "skip-disliked-songs": {
       "description": "Skips disliked songs",

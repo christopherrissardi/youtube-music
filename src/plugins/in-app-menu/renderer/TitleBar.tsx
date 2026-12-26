@@ -262,8 +262,17 @@ export const TitleBar = (props: TitleBarProps) => {
     setMenu(await refreshMenuItem(menuData, commandId));
   };
 
+  let rafId: number | null = null;
   const listener = (e: MouseEvent) => {
-    setMouseY(e.clientY);
+    if (rafId !== null) return;
+    const clientY = e.clientY;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      const isNear = clientY < 32;
+      if ((mouseY() < 32) !== isNear) {
+        setMouseY(clientY);
+      }
+    });
   };
 
   onMount(() => {
@@ -287,30 +296,39 @@ export const TitleBar = (props: TitleBarProps) => {
     props.ipc.on('window-maximize', refetchMaximize);
     props.ipc.on('window-unmaximize', refetchMaximize);
 
-    // close menu when the outside of the panel or sub-panel is clicked
-    document.body.addEventListener('click', (e) => {
-      if (
-        e.target instanceof HTMLElement &&
-        !(
-          e.target.closest('nav[data-ytmd-main-panel]') ||
-          e.target.closest('ul[data-ytmd-sub-panel]')
-        )
-      ) {
-        setOpenTarget(null);
-      }
-    });
+    // close menu when the outside of the panel or sub-panel is clicked (passive, fast early-exit)
+    document.body.addEventListener(
+      'click',
+      (e) => {
+        if (!openTarget()) return;
+        if (
+          e.target instanceof HTMLElement &&
+          !(
+            e.target.closest('nav[data-ytmd-main-panel]') ||
+            e.target.closest('ul[data-ytmd-sub-panel]')
+          )
+        ) {
+          setOpenTarget(null);
+        }
+      },
+      { passive: true },
+    );
 
-    // tracking mouse position
-    window.addEventListener('mousemove', listener);
+    // tracking mouse position with passive listener
+    window.addEventListener('mousemove', listener, { passive: true });
     const ytmusicAppLayout = document.querySelector<HTMLElement>('#layout');
-    ytmusicAppLayout?.addEventListener('scroll', () => {
-      const scrollValue = ytmusicAppLayout.scrollTop;
-      if (scrollValue > 20) {
-        ytmusicAppLayout.classList.add('content-scrolled');
-      } else {
-        ytmusicAppLayout.classList.remove('content-scrolled');
-      }
-    });
+    ytmusicAppLayout?.addEventListener(
+      'scroll',
+      () => {
+        const scrollValue = ytmusicAppLayout.scrollTop;
+        if (scrollValue > 20) {
+          ytmusicAppLayout.classList.add('content-scrolled');
+        } else {
+          ytmusicAppLayout.classList.remove('content-scrolled');
+        }
+      },
+      { passive: true },
+    );
   });
 
   createEffect(() => {
@@ -395,7 +413,18 @@ export const TitleBar = (props: TitleBarProps) => {
                 null,
               );
 
-              const handleClick = () => {
+              const handleClick = async () => {
+                if (
+                  !item().submenu ||
+                  !item().submenu?.items ||
+                  item().submenu?.items.length === 0
+                ) {
+                  await window.ipcRenderer.invoke(
+                    'peard:menu-event',
+                    item().commandId,
+                  );
+                  return;
+                }
                 if (openTarget() === anchor()) {
                   setOpenTarget(null);
                 } else {
@@ -413,17 +442,19 @@ export const TitleBar = (props: TitleBarProps) => {
                     selected={openTarget() === anchor()}
                     text={item().label}
                   />
-                  <Panel
-                    anchor={anchor()}
-                    offset={{ mainAxis: 8 }}
-                    open={openTarget() === anchor()}
-                    placement={'bottom-start'}
-                  >
-                    <PanelRenderer
-                      items={item().submenu?.items ?? []}
-                      onClick={handleItemClick}
-                    />
-                  </Panel>
+                  <Show when={Boolean(item().submenu?.items?.length)}>
+                    <Panel
+                      anchor={anchor()}
+                      offset={{ mainAxis: 8 }}
+                      open={openTarget() === anchor()}
+                      placement={'bottom-start'}
+                    >
+                      <PanelRenderer
+                        items={item().submenu?.items ?? []}
+                        onClick={handleItemClick}
+                      />
+                    </Panel>
+                  </Show>
                 </>
               );
             }}

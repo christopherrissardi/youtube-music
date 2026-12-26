@@ -1,5 +1,4 @@
 import { blockers } from '@/plugins/do-not-track/types';
-import { DefaultPresetList, type Preset } from '@/plugins/downloader/types';
 
 import { defaultConfig as defaults } from './defaults';
 
@@ -148,29 +147,7 @@ const migrations = {
     }
   },
   '>=2.1.0'(store: IStore) {
-    const originalPreset = store.get('plugins.downloader.preset') as
-      | string
-      | undefined;
-    if (originalPreset) {
-      if (originalPreset !== 'opus') {
-        store.set('plugins.downloader.selectedPreset', 'Custom');
-        store.set('plugins.downloader.customPresetSetting', {
-          extension: 'mp3',
-          ffmpegArgs:
-            (store.get('plugins.downloader.ffmpegArgs') as string[]) ??
-            DefaultPresetList['mp3 (256kbps)'].ffmpegArgs,
-        } satisfies Preset);
-      } else {
-        store.set('plugins.downloader.selectedPreset', 'Source');
-        store.set('plugins.downloader.customPresetSetting', {
-          extension: null,
-          ffmpegArgs:
-            (store.get('plugins.downloader.ffmpegArgs') as string[]) ?? [],
-        } satisfies Preset);
-      }
-      store.delete('plugins.downloader.preset');
-      store.delete('plugins.downloader.ffmpegArgs');
-    }
+    store.delete('plugins.downloader');
   },
   '>=1.20.0'(store: IStore) {
     store.delete('plugins.visualizer'); // default value is now in the plugin
@@ -249,9 +226,16 @@ const migrations = {
       }
     }
   },
+  '>=3.12.2'(store: IStore) {
+    store.set('options.resumeOnStart', false);
+    const savedUrl = store.get('url');
+    if (typeof savedUrl === 'string' && savedUrl.includes('/watch')) {
+      store.set('url', 'https://music.youtube.com');
+    }
+  },
   '>=1.11.0'(store: IStore) {
     if (store.get('options.resumeOnStart') === undefined) {
-      store.set('options.resumeOnStart', true);
+      store.set('options.resumeOnStart', false);
     }
   },
   '>=1.7.0'(store: IStore) {
@@ -268,11 +252,6 @@ const migrations = {
         enabled: true,
         cache: true,
         additionalBlockLists: [],
-      },
-      downloader: {
-        enabled: false,
-        ffmpegArgs: [], // E.g. ["-b:a", "192k"] for an audio bitrate of 192kb/s
-        downloadFolder: undefined, // Custom download folder (absolute path)
       },
     };
 

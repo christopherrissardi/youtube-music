@@ -64,10 +64,7 @@ export default defineConfig(({ mode }) => {
       externalizeDeps: false,
     },
     resolve: {
-      alias: {
-        ...resolveAlias,
-        fflate: 'fflate/browser',
-      },
+      alias: resolveAlias,
     },
   };
 

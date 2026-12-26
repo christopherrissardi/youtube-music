@@ -4,7 +4,6 @@ import url from 'node:url';
 
 import ErrorHtmlAsset from '@assets/error.html?asset';
 import {
-  enhanceWebRequest,
   type BetterSession,
 } from '@jellybrick/electron-better-web-request';
 import { deepmerge } from 'deepmerge-ts';
@@ -23,7 +22,6 @@ import {
 import electronDebug from 'electron-debug';
 import is from 'electron-is';
 import unhandled from 'electron-unhandled';
-import electronUpdater from 'electron-updater';
 import { deepEqual } from 'fast-equals';
 import { parse } from 'node-html-parser';
 import { languageResources } from 'virtual:i18n';
@@ -52,6 +50,8 @@ import { setUpTray } from '@/tray';
 import { LoggerPrefix } from '@/utils';
 import { isTesting } from '@/utils/testing';
 
+import { setUpAutoUpdater } from './updater';
+
 import type { PluginConfig } from '@/types/plugins';
 
 // Catch errors and log them
@@ -62,7 +62,6 @@ unhandled({
 
 // Prevent window being garbage collected
 let mainWindow: Electron.BrowserWindow | null;
-electronUpdater.autoUpdater.autoDownload = false;
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -100,14 +99,15 @@ protocol.registerSchemesAsPrivileged([
 // Ozone platform hint: Required for Wayland support
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 
-// SharedArrayBuffer: Required for downloader (@ffmpeg/core-mt)
 // OverlayScrollbar: Required for overlay scrollbars
 // UseOzonePlatform: Required for Wayland support
 // WaylandWindowDecorations: Required for Wayland decorations
 app.commandLine.appendSwitch(
   'enable-features',
-  'OverlayScrollbar,SharedArrayBuffer,UseOzonePlatform,WaylandWindowDecorations',
+  'OverlayScrollbar,UseOzonePlatform,WaylandWindowDecorations,CanvasOopRasterization',
 );
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
 
 // Disable Fluent Scrollbar (for OverlayScrollbar)
 const disabledFeatures = ['FluentScrollbar'];
@@ -120,13 +120,6 @@ if (is.linux()) {
   // Stops chromium from launching its own MPRIS service
   if (await config.plugins.isEnabled('shortcuts')) {
     disabledFeatures.push('MediaSessionService');
-  }
-
-  // https://github.com/electron/electron/issues/15947
-  if (await config.plugins.isEnabled('transparent-player')) {
-    disableHardwareAcceleration = true;
-    app.commandLine.appendSwitch('enable-transparent-visuals');
-    app.commandLine.appendSwitch('enable-unsafe-swiftshader');
   }
 
   // Overrides WM_CLASS for X11 to correspond to icon filename
@@ -385,7 +378,7 @@ async function createMainWindow() {
   await initHook(win);
   initTheme(win);
 
-  await loadAllMainPlugins(win);
+  const loadPluginsPromise = loadAllMainPlugins(win);
 
   if (windowPosition) {
     const { x: windowX, y: windowY } = windowPosition;
@@ -433,9 +426,15 @@ async function createMainWindow() {
     win.setAlwaysOnTop(true);
   }
 
-  const urlToLoad = config.get('options.resumeOnStart')
-    ? config.get('url')
+  const isResumeEnabled = Boolean(config.get('options.resumeOnStart'));
+  const savedUrl = config.get('url');
+  const urlToLoad = isResumeEnabled && savedUrl && savedUrl.includes('/watch')
+    ? savedUrl
     : config.defaultConfig.url;
+
+  if (!isResumeEnabled && savedUrl && savedUrl.includes('/watch')) {
+    config.set('url', config.defaultConfig.url);
+  }
   win.on('closed', onClosed);
 
   win.on('move', () => {
@@ -495,7 +494,7 @@ async function createMainWindow() {
     }
   });
 
-  removeContentSecurityPolicy();
+  setupAdblockAndCsp();
 
   win.webContents.on('dom-ready', () => {
     if (useInlineMenu && is.windows()) {
@@ -526,6 +525,7 @@ async function createMainWindow() {
   });
 
   win.webContents.loadURL(urlToLoad);
+  await loadPluginsPromise;
 
   return win;
 }
@@ -643,93 +643,88 @@ app.on('activate', async () => {
 const getDefaultLocale = async (locale: string) =>
   Object.keys(await languageResources()).includes(locale) ? locale : null;
 
-app.whenReady().then(async () => {
-  if (!config.get('options.language')) {
-    const locale = await getDefaultLocale(app.getLocale());
-    if (locale) {
-      config.set('options.language', locale);
-    }
-  }
+let cachedRendererScript: [string | null, string] | null = null;
 
-  await loadI18n().then(async () => {
+app.whenReady().then(async () => {
+  const i18nPromise = (async () => {
+    if (!config.get('options.language')) {
+      const locale = await getDefaultLocale(app.getLocale());
+      if (locale) {
+        config.set('options.language', locale);
+      }
+    }
+
+    await loadI18n();
     await setLanguage(config.get('options.language') ?? 'en');
-    console.log(LoggerPrefix, t('main.console.i18n.loaded'));
-  });
+  })();
 
   if (config.get('options.autoResetAppCache')) {
     // Clear cache after 20s
     const clearCacheTimeout = setTimeout(() => {
-      if (is.dev()) {
-        console.log(
-          LoggerPrefix,
-          t('main.console.when-ready.clearing-cache-after-20s'),
-        );
-      }
-
       session.defaultSession.clearCache();
       clearTimeout(clearCacheTimeout);
     }, 20_000);
   }
 
-  // Register appID on windows
+  // Defer Windows shortcut registration to background so it doesn't block window launch
   if (is.windows()) {
-    const appID =
-      'com.github.th-ch.\u0079\u006f\u0075\u0074\u0075\u0062\u0065\u002d\u006d\u0075\u0073\u0069\u0063';
-    app.setAppUserModelId(appID);
-    const appLocation = process.execPath;
-    const appData = app.getPath('appData');
-    // Check shortcut validity if not in dev mode / running portable app
-    if (
-      !is.dev() &&
-      !appLocation.startsWith(path.join(appData, '..', 'Local', 'Temp'))
-    ) {
-      const shortcutPath = path.join(
-        appData,
-        'Microsoft',
-        'Windows',
-        'Start Menu',
-        'Programs',
-        `${APPLICATION_NAME}.lnk`,
-      );
+    setTimeout(() => {
       try {
-        // Check if shortcut is registered and valid
-        const shortcutDetails = shell.readShortcutLink(shortcutPath); // Throw error if it doesn't exist yet
+        const appID =
+          'com.github.th-ch.\u0079\u006f\u0075\u0074\u0075\u0062\u0065\u002d\u006d\u0075\u0073\u0069\u0063';
+        app.setAppUserModelId(appID);
+        const appLocation = process.execPath;
+        const appData = app.getPath('appData');
         if (
-          shortcutDetails.target !== appLocation ||
-          shortcutDetails.appUserModelId !== appID
+          !is.dev() &&
+          !appLocation.startsWith(path.join(appData, '..', 'Local', 'Temp'))
         ) {
-          // oxlint-disable-next-line typescript/only-throw-error
-          throw 'needUpdate';
+          const shortcutPath = path.join(
+            appData,
+            'Microsoft',
+            'Windows',
+            'Start Menu',
+            'Programs',
+            `${APPLICATION_NAME}.lnk`,
+          );
+          try {
+            const shortcutDetails = shell.readShortcutLink(shortcutPath);
+            if (
+              shortcutDetails.target !== appLocation ||
+              shortcutDetails.appUserModelId !== appID
+            ) {
+              throw new Error('needUpdate');
+            }
+          } catch {
+            shell.writeShortcutLink(shortcutPath, 'create', {
+              target: appLocation,
+              cwd: path.dirname(appLocation),
+              description: `${APPLICATION_NAME} Desktop App - including custom plugins`,
+              appUserModelId: appID,
+            });
+          }
         }
-      } catch (error) {
-        // If not valid -> Register shortcut
-        shell.writeShortcutLink(
-          shortcutPath,
-          error === 'needUpdate' ? 'update' : 'create',
-          {
-            target: appLocation,
-            cwd: path.dirname(appLocation),
-            description: `${APPLICATION_NAME} Desktop App - including custom plugins`,
-            appUserModelId: appID,
-          },
-        );
+      } catch (err) {
+        if (is.dev()) console.error(err);
       }
-    }
+    }, 3500);
   }
 
   ipcMain.on('get-renderer-script', (event) => {
+    if (cachedRendererScript && !is.dev()) {
+      event.returnValue = cachedRendererScript;
+      return;
+    }
+
     // Inject index.html file as string using insertAdjacentHTML
     // In dev mode, get string from process.env.VITE_DEV_SERVER_URL, else use fs.readFileSync
     if (is.dev() && process.env.ELECTRON_RENDERER_URL) {
-      // HACK: to make vite work with electron renderer (supports hot reload)
       event.returnValue = [
         null,
         `
-        console.log('${LoggerPrefix}', 'Loading vite from dev server');
         (async () => {
           await new Promise((resolve) => {
             if (document.readyState === 'loading') {
-              console.log('${LoggerPrefix}', 'Waiting for DOM to load');
               document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
             } else {
               resolve();
@@ -758,14 +753,18 @@ app.whenReady().then(async () => {
         scriptSrc.getAttribute('src')!,
       );
       const scriptString = fs.readFileSync(scriptPath, 'utf-8');
-      event.returnValue = [
+      cachedRendererScript = [
         url.pathToFileURL(scriptPath).toString(),
         scriptString + ';0',
       ];
+      event.returnValue = cachedRendererScript;
     }
   });
 
   mainWindow = await createMainWindow();
+
+  // Await i18n before building application menu
+  await i18nPromise;
   await setApplicationMenu(mainWindow);
   await refreshMenu(mainWindow);
   setUpTray(app, mainWindow);
@@ -811,56 +810,15 @@ app.whenReady().then(async () => {
     openAtLogin: config.get('options.startAtLogin'),
   });
 
-  if (!is.dev() && config.get('options.autoUpdates')) {
-    const updateTimeout = setTimeout(() => {
-      electronUpdater.autoUpdater.checkForUpdatesAndNotify();
-      clearTimeout(updateTimeout);
-    }, 2000);
-    electronUpdater.autoUpdater.on('update-available', () => {
-      const downloadLink =
-        'https://github.com/pear-devs/pear-desktop/releases/latest';
-      const dialogOptions: Electron.MessageBoxOptions = {
-        type: 'info',
-        buttons: [
-          t('main.dialog.update-available.buttons.ok'),
-          t('main.dialog.update-available.buttons.download'),
-          t('main.dialog.update-available.buttons.disable'),
-        ],
-        title: t('main.dialog.update-available.title'),
-        message: t('main.dialog.update-available.message'),
-        detail: t('main.dialog.update-available.detail', { downloadLink }),
-        defaultId: 1,
-        cancelId: 0,
-      };
+  app.setAboutPanelOptions({
+    applicationName: 'YouTube Music',
+    applicationVersion: app.getVersion(),
+    copyright: 'Based on pear-desktop (MIT License) by th-ch & contributors',
+    authors: ['th-ch & pear-desktop contributors', 'Christopher Rissardi (fork)'],
+    website: 'https://github.com/christopherrissardi/youtube-music',
+  });
 
-      let dialogPromise: Promise<Electron.MessageBoxReturnValue>;
-      if (mainWindow) {
-        dialogPromise = dialog.showMessageBox(mainWindow, dialogOptions);
-      } else {
-        dialogPromise = dialog.showMessageBox(dialogOptions);
-      }
-
-      dialogPromise.then((dialogOutput) => {
-        switch (dialogOutput.response) {
-          // Download
-          case 1: {
-            shell.openExternal(downloadLink);
-            break;
-          }
-
-          // Disable updates
-          case 2: {
-            config.set('options.autoUpdates', false);
-            break;
-          }
-
-          case 0: {
-            break;
-          }
-        }
-      });
-    });
-  }
+  setUpAutoUpdater(mainWindow);
 
   if (config.get('options.hideMenu') && !config.get('options.hideMenuWarned')) {
     dialog.showMessageBox(mainWindow, {
@@ -881,15 +839,38 @@ app.whenReady().then(async () => {
     forceQuit = true;
   });
 
-  if (is.macOS() || config.get('options.tray')) {
-    mainWindow.on('close', (event) => {
-      // Hide the window instead of quitting (quit is available in tray options)
-      if (!forceQuit) {
-        event.preventDefault();
-        mainWindow!.hide();
-      }
-    });
-  }
+  // Close to Tray
+  mainWindow.on('close', (event) => {
+    if (forceQuit) return;
+
+    if (config.get('options.closeToTray')) {
+      event.preventDefault();
+      mainWindow!.hide();
+      return;
+    }
+
+    if (is.macOS()) {
+      event.preventDefault();
+      mainWindow!.hide();
+      return;
+    }
+  });
+
+  // Aggressive Background Throttling & Power Saving (Drops background CPU to near 0%)
+  mainWindow.on('minimize', () => {
+    mainWindow?.webContents.setBackgroundThrottling(true);
+    mainWindow?.webContents.setFrameRate(1);
+  });
+  mainWindow.on('restore', () => {
+    mainWindow?.webContents.setFrameRate(60);
+  });
+  mainWindow.on('hide', () => {
+    mainWindow?.webContents.setBackgroundThrottling(true);
+    mainWindow?.webContents.setFrameRate(1);
+  });
+  mainWindow.on('show', () => {
+    mainWindow?.webContents.setFrameRate(60);
+  });
 });
 
 function showUnresponsiveDialog(
@@ -933,53 +914,46 @@ function showUnresponsiveDialog(
     });
 }
 
-function removeContentSecurityPolicy(
+function setupAdblockAndCsp(
   betterSession: BetterSession = session.defaultSession as BetterSession,
 ) {
-  // Allows defining multiple "onHeadersReceived" listeners
-  // by enhancing the session.
-  // Some plugins (e.g. adblocker) also define a "onHeadersReceived" listener
-  enhanceWebRequest(betterSession);
+  // 1. Native High-Performance Network Adblocker
+  const adBlockFilter = {
+    urls: [
+      '*://*.doubleclick.net/*',
+      '*://*.googleads.g.doubleclick.net/*',
+      '*://*.googlesyndication.com/*',
+      '*://*.youtube.com/pagead/*',
+      '*://*.youtube.com/api/stats/ads*',
+      '*://*.youtube.com/ptracking*',
+      '*://adservice.google.com/*',
+      '*://static.doubleclick.net/*',
+      '*://pagead2.googlesyndication.com/*',
+    ],
+  };
 
-  // Custom listener to tweak the content security policy
-  betterSession.webRequest.onHeadersReceived((details, callback) => {
-    details.responseHeaders ??= {};
-
-    // prettier-ignore
-    if (URL.parse(details.url)?.protocol === 'https:') {
-      // Remove the content security policy
-      delete details.responseHeaders['content-security-policy-report-only'];
-      delete details.responseHeaders['Content-Security-Policy-Report-Only'];
-      delete details.responseHeaders['content-security-policy'];
-      delete details.responseHeaders['Content-Security-Policy'];
-
-      if (
-        !details.responseHeaders['access-control-allow-origin'] &&
-        !details.responseHeaders['Access-Control-Allow-Origin']
-      ) {
-        details.responseHeaders['access-control-allow-origin'] = ['https://music.\u0079\u006f\u0075\u0074\u0075\u0062\u0065.com'];
-      }
-    }
-
-    callback({ cancel: false, responseHeaders: details.responseHeaders });
+  betterSession.webRequest.onBeforeRequest(adBlockFilter, (_details, callback) => {
+    callback({ cancel: true });
   });
 
-  // When multiple listeners are defined, apply them all
-  betterSession.webRequest.setResolver(
-    'onHeadersReceived',
-    async (listeners) => {
-      return listeners.reduce(
-        async (accumulator, listener) => {
-          const acc = await accumulator;
-          if (acc.cancel) {
-            return acc;
-          }
+  // 2. Fast CSP Removal and CORS Fixes
+  betterSession.webRequest.onHeadersReceived((details, callback) => {
+    const headers = details.responseHeaders ?? {};
 
-          const result = await listener.apply();
-          return { ...acc, ...result };
-        },
-        Promise.resolve({ cancel: false }),
-      );
-    },
-  );
+    delete headers['content-security-policy-report-only'];
+    delete headers['Content-Security-Policy-Report-Only'];
+    delete headers['content-security-policy'];
+    delete headers['Content-Security-Policy'];
+
+    if (
+      !headers['access-control-allow-origin'] &&
+      !headers['Access-Control-Allow-Origin']
+    ) {
+      headers['access-control-allow-origin'] = [
+        'https://music.\u0079\u006f\u0075\u0074\u0075\u0062\u0065.com',
+      ];
+    }
+
+    callback({ cancel: false, responseHeaders: headers });
+  });
 }

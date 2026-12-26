@@ -1,5 +1,10 @@
-appId: "com.github.th-ch.\u0079\u006f\u0075\u0074\u0075\u0062\u0065\u002d\u006d\u0075\u0073\u0069\u0063"
-productName: "\u0059\u006f\u0075\u0054\u0075\u0062\u0065\u0020\u004d\u0075\u0073\u0069\u0063"
+appId: "com.github.christopherrissardi.youtube-music"
+productName: "YouTube Music"
+publish:
+  provider: github
+  owner: christopherrissardi
+  repo: youtube-music
+  releaseType: release
 files:
   - '!*'
   - dist
@@ -8,8 +13,6 @@ files:
   - '!node_modules'
   - 'node_modules/custom-electron-prompt/**'
   - 'node_modules/@ghostery/adblocker-electron-preload/**'
-  - 'node_modules/@ffmpeg.wasm/core-mt/**'
-  - 'node_modules/@chamdom/binding-${platform}-${arch}*/**'
   - '!node_modules/**/*.map'
   - '!node_modules/**/*.ts'
 asarUnpack:
@@ -26,24 +29,27 @@ mac:
 win:
   icon: assets/generated/icons/win/icon.ico
   target:
-    - target: nsis-web
+    - target: nsis
       arch:
         - x64
-        - arm64
     - target: portable
       arch:
         - x64
-        - arm64
   compression: maximum
-nsisWeb:
-  runAfterFinish: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: "YouTube Music"
+  runAfterFinish: true
 linux:
   icon: assets/generated/icons/png
   category: AudioVideo
   syncDesktopName: true
   desktop:
     entry:
-      StartupWMClass: "com.github.th-ch.\u0079\u006f\u0075\u0074\u0075\u0062\u0065\u002d\u006d\u0075\u0073\u0069\u0063"
+      StartupWMClass: "com.github.christopherrissardi.youtube-music"
   target:
     - target: AppImage
       arch:

@@ -11,6 +11,7 @@ import {
 import { inject, isInjected } from './injectors/inject';
 import injectCliqzPreload from './injectors/inject-cliqz-preload';
 import { blockers } from './types';
+import style from './style.css?inline';
 
 export interface TrackerBlockerConfig {
   /**
@@ -45,8 +46,9 @@ export default createPlugin({
   name: () => t('plugins.do-not-track.name'),
   description: () => t('plugins.do-not-track.description'),
   restartNeeded: false,
+  stylesheets: [style],
   config: {
-    enabled: false,
+    enabled: true,
     cache: true,
     blocker: blockers.InPlayer,
     additionalBlockLists: [],
@@ -106,19 +108,50 @@ export default createPlugin({
     },
   },
   preload: {
-    // see #1478
-    script: `const _prunerFn = window._pruner;
-    window._pruner = undefined;
-    JSON.parse = new Proxy(JSON.parse, {
-      apply() {
-        return _prunerFn(Reflect.apply(...arguments));
-      },
-    });
-    Response.prototype.json = new Proxy(Response.prototype.json, {
-      apply() {
-        return Reflect.apply(...arguments).then((o) => _prunerFn(o));
-      },
-    }); 0`,
+    // Advanced In-Player Pruner + Instant Video Ad Skipper & Muter
+    script: `(() => {
+      const _prunerFn = window._pruner;
+      window._pruner = undefined;
+      if (_prunerFn) {
+        JSON.parse = new Proxy(JSON.parse, {
+          apply() {
+            return _prunerFn(Reflect.apply(...arguments));
+          },
+        });
+        Response.prototype.json = new Proxy(Response.prototype.json, {
+          apply() {
+            return Reflect.apply(...arguments).then((o) => _prunerFn(o));
+          },
+        });
+      }
+
+      let wasMuted = false;
+      const skipAds = () => {
+        const video = document.querySelector('video');
+        const adContainer = document.querySelector('.ad-showing, .ad-interrupting, .video-ads, .ytp-ad-player-overlay');
+        const skipBtn = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .videoAdUiSkipButton');
+
+        if (adContainer && video) {
+          if (!video.muted) {
+            wasMuted = true;
+            video.muted = true;
+          }
+          video.playbackRate = 16;
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            video.currentTime = video.duration;
+          }
+          if (skipBtn && typeof skipBtn.click === 'function') {
+            skipBtn.click();
+          }
+        } else if (video && wasMuted) {
+          video.muted = false;
+          video.playbackRate = 1;
+          wasMuted = false;
+        }
+      };
+
+      setInterval(skipAds, 250);
+    })(); 0`,
     async start({ getConfig }) {
       const config = await getConfig();
 

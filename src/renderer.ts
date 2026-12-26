@@ -330,6 +330,27 @@ async function onApiLoaded() {
     );
   }
 
+  // Prevent unintended autoplay on app launch when resumeOnStart is disabled
+  if (!window.mainConfig.get('options.resumeOnStart')) {
+    let hasUserInteracted = false;
+    const markInteracted = () => {
+      hasUserInteracted = true;
+    };
+    window.addEventListener('pointerdown', markInteracted, { capture: true, once: true });
+    window.addEventListener('keydown', markInteracted, { capture: true, once: true });
+
+    const handleInitialPlay = (e: Event) => {
+      if (!hasUserInteracted && !window.mainConfig.get('options.resumeOnStart')) {
+        const targetVideo = e.target as HTMLVideoElement;
+        targetVideo.pause();
+        api?.pauseVideo();
+      } else {
+        video.removeEventListener('play', handleInitialPlay);
+      }
+    };
+    video.addEventListener('play', handleInitialPlay);
+  }
+
   const audioCanPlayEventDispatcher = () => {
     document.dispatchEvent(
       new CustomEvent('peard:audio-can-play', {

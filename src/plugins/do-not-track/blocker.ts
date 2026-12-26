@@ -3,13 +3,8 @@ import path from 'node:path';
 
 import { ElectronBlocker } from '@ghostery/adblocker-electron';
 import { app, net } from 'electron';
-import * as z from 'zod';
 
 let blocker: ElectronBlocker | undefined;
-
-const TbSourcesSchema = z.object({
-  tb: z.array(z.string()),
-});
 
 export const loadTrackerBlockerEngine = async (
   session?: Electron.Session,
@@ -30,22 +25,18 @@ export const loadTrackerBlockerEngine = async (
           write: promises.writeFile,
         }
       : undefined;
-  const tbSources = TbSourcesSchema.safeParse(
-    await (
-      await net.fetch(
-        'https://raw.githubusercontent.com/organization/tb-list/refs/heads/main/tb.json',
-      )
-    ).json(),
-  );
-  const lists = [
-    ...((disableDefaultLists && !Array.isArray(disableDefaultLists)) ||
-    (Array.isArray(disableDefaultLists) && disableDefaultLists.length > 0)
-      ? []
-      : tbSources.success
-        ? tbSources.data.tb
-        : []),
-    ...additionalBlockLists,
+  const defaultLists = [
+    'https://easylist.to/easylist/easylist.txt',
+    'https://easylist.to/easylist/easyprivacy.txt',
+    'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt',
+    'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt',
   ];
+
+  let lists: string[] = [];
+  if (!disableDefaultLists || (Array.isArray(disableDefaultLists) && disableDefaultLists.length === 0)) {
+    lists.push(...defaultLists);
+  }
+  lists.push(...additionalBlockLists);
 
   try {
     blocker = await ElectronBlocker.fromLists(
@@ -53,9 +44,6 @@ export const loadTrackerBlockerEngine = async (
       lists,
       {
         enableCompression: true,
-        // When generating the engine for caching, do not load network filters
-        // So that enhancing the session works as expected
-        // Allowing to define multiple webRequest listeners
         loadNetworkFilters: session !== undefined,
       },
       cachingOptions,

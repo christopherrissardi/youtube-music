@@ -85,7 +85,7 @@ ytmusic-app-layout
   );
 }
 
-/* ytm-bugs: see https://github.com/pear-devs/pear-desktop/issues/1737 */
+/* fix scrollbar color */
 html {
   scrollbar-color: unset;
 }

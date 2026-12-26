@@ -29,23 +29,10 @@ declare global {
      */
     _lact: number;
     navigation: Navigation;
-    download: () => void;
     togglePictureInPicture: () => void;
     reload: () => void;
     i18n: {
       t: typeof t;
     };
-  }
-}
-
-// import { Howl as _Howl } from 'howler';
-declare module 'howler' {
-  interface Howl {
-    _sounds: {
-      _paused: boolean;
-      _ended: boolean;
-      _id: string;
-      _node: HTMLMediaElement;
-    }[];
   }
 }

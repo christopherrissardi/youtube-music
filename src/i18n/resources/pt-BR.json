@@ -144,7 +144,8 @@
               "disabled": "Desativado",
               "enabled-and-hide-app": "Ativado e aplicativo oculto",
               "enabled-and-show-app": "Ativado e mostrar aplicativo",
-              "play-pause-on-click": "Reproduzir/Pausar ao clicar"
+              "play-pause-on-click": "Reproduzir/Pausar ao clicar",
+              "close-to-tray": "Minimizar para a bandeja ao fechar (X)"
             }
           },
           "visual-tweaks": {
@@ -822,6 +823,10 @@
           "title": "Atalhos de teclado global"
         }
       }
+    },
+    "sleep-timer": {
+      "description": "Pausa automaticamente a reprodução com desvanecimento suave (fade-out) após o tempo definido",
+      "name": "Temporizador de Sono (Sleep Timer)"
     },
     "skip-disliked-songs": {
       "description": "Ignora músicas marcadas com \"não gostei\"",

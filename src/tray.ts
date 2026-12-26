@@ -2,15 +2,17 @@ import PausedTrayIconWhite from '@assets/tray-paused-white.png?asset&asarUnpack'
 import PausedTrayIcon from '@assets/tray-paused.png?asset&asarUnpack';
 import TrayIconWhite from '@assets/tray-white.png?asset&asarUnpack';
 import TrayIcon from '@assets/tray.png?asset&asarUnpack';
-import { Menu, nativeImage, screen, Tray } from 'electron';
+import { Menu, type MenuItem, nativeImage, screen, Tray } from 'electron';
 import is from 'electron-is';
 
 import { APPLICATION_NAME, t } from '@/i18n';
 
+import { showAboutDialog } from './about';
 import * as config from './config';
 import { restart } from './providers/app-controls';
 import { getSongControls } from './providers/song-controls';
 import { registerCallback, SongInfoEvent } from './providers/song-info';
+import { checkForUpdatesManually } from './updater';
 
 import type { MenuTemplate } from './menu';
 
@@ -117,8 +119,29 @@ export const setUpTray = (app: Electron.App, win: Electron.BrowserWindow) => {
     },
     { type: 'separator' },
     {
+      label: t('main.menu.options.submenu.tray.submenu.close-to-tray'),
+      type: 'checkbox',
+      checked: Boolean(config.get('options.closeToTray')),
+      click(item: MenuItem) {
+        config.setMenuOption('options.closeToTray', item.checked);
+      },
+    },
+    { type: 'separator' },
+    {
       label: t('main.tray.restart'),
       click: restart,
+    },
+    {
+      label: 'Verificar se há atualizações...',
+      click() {
+        checkForUpdatesManually(win);
+      },
+    },
+    {
+      label: t('main.menu.about'),
+      click() {
+        showAboutDialog(win);
+      },
     },
     { type: 'separator' },
     {

@@ -15,11 +15,13 @@ import { allPlugins } from 'virtual:plugins';
 
 import { APPLICATION_NAME, setLanguage, t } from '@/i18n';
 
+import { showAboutDialog } from './about';
 import * as config from './config';
 import { getAllMenuTemplate, loadAllMenuPlugins } from './loader/menu';
 import { restart } from './providers/app-controls';
 import { startingPages } from './providers/extracted-data';
 import promptOptions from './providers/prompt-options';
+import { checkForUpdatesManually } from './updater';
 
 import packageJson from '../package.json';
 
@@ -164,6 +166,12 @@ export const mainMenuTemplate = async (
           checked: config.get('options.autoUpdates'),
           click(item: MenuItem) {
             config.setMenuOption('options.autoUpdates', item.checked);
+          },
+        },
+        {
+          label: 'Verificar se há atualizações...',
+          click() {
+            checkForUpdatesManually(win);
           },
         },
         {
@@ -388,6 +396,18 @@ export const mainMenuTemplate = async (
             win.setAlwaysOnTop(item.checked);
           },
         },
+        {
+          label: t('main.menu.options.submenu.tray.submenu.close-to-tray'),
+          type: 'checkbox',
+          checked: Boolean(config.get('options.closeToTray')),
+          click(item: MenuItem) {
+            config.setMenuOption('options.closeToTray', item.checked);
+            if (item.checked && !config.get('options.tray')) {
+              config.setMenuOption('options.tray', true);
+              config.setMenuOption('options.appVisible', true);
+            }
+          },
+        },
         ...((is.windows() || is.linux()
           ? [
               {
@@ -473,6 +493,20 @@ export const mainMenuTemplate = async (
                   'options.trayClickPlayPause',
                   item.checked,
                 );
+              },
+            },
+            {
+              label: t(
+                'main.menu.options.submenu.tray.submenu.close-to-tray',
+              ),
+              type: 'checkbox',
+              checked: Boolean(config.get('options.closeToTray')),
+              click(item: MenuItem) {
+                config.setMenuOption('options.closeToTray', item.checked);
+                if (item.checked && !config.get('options.tray')) {
+                  config.setMenuOption('options.tray', true);
+                  config.setMenuOption('options.appVisible', true);
+                }
               },
             },
           ],
@@ -691,7 +725,37 @@ export const mainMenuTemplate = async (
     },
     {
       label: t('main.menu.about'),
-      submenu: [{ role: 'about' }],
+      submenu: [
+        {
+          label: `${t('main.menu.about')} o ${APPLICATION_NAME}`,
+          click() {
+            showAboutDialog(win);
+          },
+        },
+        {
+          label: 'Verificar se há atualizações...',
+          click() {
+            checkForUpdatesManually(win);
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Repositório no GitHub',
+          click() {
+            shell.openExternal(
+              'https://github.com/christopherrissardi/youtube-music',
+            );
+          },
+        },
+        {
+          label: 'Relatar um Problema...',
+          click() {
+            shell.openExternal(
+              'https://github.com/christopherrissardi/youtube-music/issues',
+            );
+          },
+        },
+      ],
     },
   ];
 };
@@ -702,7 +766,18 @@ export const setApplicationMenu = async (win: Electron.BrowserWindow) => {
     menuTemplate.unshift({
       label: name,
       submenu: [
-        { role: 'about' },
+        {
+          label: 'Verificar se há atualizações...',
+          click() {
+            checkForUpdatesManually(win);
+          },
+        },
+        {
+          label: t('main.menu.about'),
+          click() {
+            showAboutDialog(win);
+          },
+        },
         { type: 'separator' },
         { role: 'hide' },
         { role: 'hideOthers' },
